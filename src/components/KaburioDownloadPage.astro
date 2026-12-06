@@ -1,0 +1,168 @@
+---
+import "../styles/global.css";
+import candidate from "../data/kaburio-apk-preview.json";
+import { APK_PATH } from "../../server/kaburio-download.mjs";
+
+interface Props { lang: "ja" | "en"; }
+const { lang } = Astro.props;
+const japanese = lang === "ja";
+const preview = process.env.KABURIO_LOCAL_DOWNLOAD_PREVIEW === "1";
+const routes = { ja: "/kaburio/", en: "/en/kaburio/" };
+const title = japanese ? "KABURIO – 写真・動画の顔隠し" : "KABURIO – Cover faces in photos and videos";
+const description = japanese
+  ? "写真・動画・撮影で、顔にスタンプを重ねて保存できるAndroidアプリ。"
+  : "An Android app for covering faces with stamps in photos, videos and camera recordings.";
+const imageAlt = japanese
+  ? "4人の集合写真で、全員の顔にスタンプを重ねた作例"
+  : "A sample group photo with stamps covering all four faces";
+const privacyPath = japanese ? "/kaburio/privacy/" : "/kaburio/privacy/en/";
+const downloadPath = `${APK_PATH}?lang=${lang}`;
+const size = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(candidate.artifact.bytes / 1_000_000);
+const steps = japanese ? [
+  "APKをダウンロードし、Androidの「Files」などで開きます。",
+  "インストーラの表示を確認し、KABURIOをインストールします。端末によっては、APKを開いたアプリにインストールを許可するよう求められます。",
+  "同じWeb配布版を更新するときは、新しいAPKを開いて上書きします。",
+] : [
+  "Download the APK and open it in Files or your Android file manager.",
+  "Review the installer prompt and install KABURIO. Your phone may ask you to allow app installs from the app you used to open the APK.",
+  "To update an existing web installation, open the newer APK and install the update.",
+];
+const changes = japanese ? [
+  "頭の傾きに対応するモードでは、顔に合わせる3Dスタンプが傾きにも追従します。",
+  "設定から「軽さを優先」モードも選べます。",
+] : [
+  "In head tilt mode, 3D stamps set to Follow face can track head tilt.",
+  "You can also select Prioritize speed in Settings.",
+];
+---
+
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>{title} | TATTO LAB</title>
+    <link rel="icon" href="/kaburio-web-assets/icon.png" type="image/png" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">{japanese ? "本文へ移動" : "Skip to content"}</a>
+    <header class="site-header">
+      <a class="site-logo" href="/"><strong>TATTO LAB</strong><span lang="ja">たっと研究室</span></a>
+      <nav class="languages" aria-label={japanese ? "言語" : "Language"}>
+        <a href={routes.ja} lang="ja" hreflang="ja" aria-current={japanese ? "page" : undefined}>日本語</a>
+        <a href={routes.en} lang="en" hreflang="en" aria-current={japanese ? undefined : "page"}>English</a>
+      </nav>
+    </header>
+    <main id="main" tabindex="-1">
+      <section class="hero" aria-labelledby="app-title">
+        <div class="intro">
+          <img class="app-icon" src="/kaburio-web-assets/icon.png" alt="" width="72" height="72" />
+          <h1 id="app-title">KABURIO</h1>
+          <p class="lead">{japanese ? "見せたい一枚に、顔隠しスタンプ。" : "Keep the moment. Cover the faces."}</p>
+          <p class="description">{description}</p>
+          <div class="download-card" aria-label={japanese ? "ダウンロード情報" : "Download details"}>
+            {preview && <p class="preview-mark">{japanese ? "限定プレビュー" : "Private preview"}</p>}
+            <p class="version">Android {candidate.androidVersion}+ <span aria-hidden="true">·</span> {candidate.abis[0]}</p>
+            {preview ? (
+              <>
+                <p class="file-details">{candidate.versionName} <span aria-hidden="true">·</span> {japanese ? "バージョンコード" : "Version code"} {candidate.versionCode} <span aria-hidden="true">·</span> {size} MB</p>
+                <a class="download" href={downloadPath} data-local-apk>
+                  {japanese ? "APKをダウンロード" : "Download APK"}
+                </a>
+              </>
+            ) : (
+              <p class="availability">{japanese ? "Web配布は準備中です。" : "Web downloads are being prepared."}</p>
+            )}
+          </div>
+        </div>
+        <figure class="example">
+          <img src="/kaburio-web-assets/group.webp" alt={imageAlt} width="720" height="720" fetchpriority="high" />
+          <figcaption>{japanese ? "集合写真の顔隠しの作例" : "A group photo with face-covering stamps"}</figcaption>
+        </figure>
+      </section>
+
+      <div class="details">
+        {preview && <section aria-labelledby="setup">
+          <h2 id="setup">{japanese ? "インストールと更新" : "Install and update"}</h2>
+          <ol class="steps">{steps.map((step) => <li>{step}</li>)}</ol>
+          <aside class="migration">
+            <strong>{japanese ? "Google Play版をご利用中の方へ" : "If you use the Google Play version"}</strong>
+            <p>{japanese
+              ? "そのままお使いの場合は、Google Playから更新してください。Web版への切り替えにはPlay版のアンインストールが必要で、アプリ内の下書きや設定が消えます。"
+              : "Keep updating through Google Play if you use that version. Switching to the web version requires uninstalling the Play version, which removes its in-app drafts and settings."}</p>
+          </aside>
+        </section>}
+        {preview && (
+          <section aria-labelledby="release">
+            <h2 id="release">{japanese ? "バージョン 8 の変更点" : "What changed in version 8"}</h2>
+            <ul>{changes.map((item) => <li>{item}</li>)}</ul>
+            <details class="integrity">
+              <summary>{japanese ? "APKのSHA-256と署名証明書" : "APK SHA-256 and signing certificate"}</summary>
+              <dl>
+                <dt>{japanese ? "ダウンロードファイルのSHA-256" : "Download file SHA-256"}</dt>
+                <dd><code>{candidate.artifact.sha256}</code></dd>
+                <dt>{japanese ? "署名証明書のSHA-256" : "Signing certificate SHA-256"}</dt>
+                <dd><code>{candidate.artifact.signerSha256[0]}</code></dd>
+              </dl>
+            </details>
+          </section>
+        )}
+      </div>
+    </main>
+    <footer class="site-footer">
+      <a href="/">TATTO LAB</a>
+      <a href={privacyPath}>{japanese ? "プライバシーポリシー" : "Privacy policy"}</a>
+    </footer>
+  </body>
+</html>
+
+<style>
+  .site-header { min-height: 74px; gap: 12px; }
+  .languages { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
+  .languages a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 12px; border-radius: 8px; font-size: .89rem; }
+  .languages a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+  main { width: min(1072px, calc(100% - 40px)); margin-inline: auto; padding-top: clamp(28px, 5vw, 68px); }
+  .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: clamp(26px, 5vw, 64px); align-items: center; }
+  .app-icon { display: block; width: 64px; height: 64px; border-radius: 15px; }
+  h1 { font-size: clamp(2.7rem, 7.5vw, 4.9rem); line-height: 1.02; letter-spacing: -.045em; margin: 12px 0 10px; }
+  .lead { font-size: clamp(1.13rem, 2.6vw, 1.5rem); font-weight: 750; margin: 0 0 9px; }
+  .description { color: var(--text-muted); max-width: 36ch; margin: 0; }
+  .download-card { padding: 18px 20px; margin-top: 24px; border: 1px solid var(--border-strong); border-radius: 16px; background: var(--surface); width: fit-content; max-width: 100%; }
+  .preview-mark { color: var(--accent-hover); font-size: .8rem; font-weight: 750; margin: 0 0 6px; }
+  .version, .file-details, .availability { margin: 0; }
+  .version { font-weight: 700; font-size: .92rem; }
+  .file-details, .availability { color: var(--text-muted); font-size: .87rem; margin-top: 3px; }
+  .download { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; max-width: 100%; padding: 10px 16px; margin-top: 12px; border-radius: 9px; background: var(--accent-hover); color: #fff; font-weight: 750; }
+  .download:hover { background: #174f33; }
+  .example { margin: 0; min-width: 0; }
+  .example img { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: var(--shadow-soft); }
+  figcaption { color: var(--text-muted); text-align: center; font-size: .86rem; margin-top: 8px; }
+  .details { max-width: 760px; margin-top: clamp(36px, 6vw, 76px); }
+  .details section { border-top: 1px solid var(--border-strong); padding: 23px 0 27px; }
+  h2 { margin: 0 0 12px; font-size: clamp(1.2rem, 3vw, 1.55rem); }
+  ol, ul { padding-inline-start: 1.35em; margin: 0; }
+  li + li { margin-top: 7px; }
+  .migration { margin-top: 17px; padding: 14px 16px; background: var(--accent-soft); border-radius: 12px; }
+  .migration p { margin: 6px 0 0; }
+  .integrity { margin-top: 16px; border: 1px solid var(--border); border-radius: 12px; padding: 0 14px; }
+  summary { cursor: pointer; padding: 13px 0; font-weight: 700; }
+  dl { margin: 0 0 16px; }
+  dt { margin-top: 8px; }
+  dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+  code { font-size: .85rem; user-select: all; }
+  .site-footer { flex-wrap: wrap; gap: 12px; justify-content: start; margin-top: 38px; }
+  .site-footer a { text-decoration: underline; text-underline-offset: 3px; }
+  a:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+  .skip-link { position: absolute; top: -120px; left: 16px; background: var(--surface); padding: 10px; z-index: 1; }
+  .skip-link:focus { top: 12px; }
+  @media (max-width: 720px) {
+    .hero { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+    .download-card { width: 100%; }
+    .download { display: flex; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(html) { scroll-behavior: auto; }
+  }
+</style>

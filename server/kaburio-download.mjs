@@ -1,0 +1,100 @@
+import candidate from "../src/data/kaburio-apk-preview.json" with { type: "json" };
+import { reserveDownload } from "./download-quota.mjs";
+
+const { artifact, versionCode } = candidate;
+export const APK_PATH = `/kaburio/download/${artifact.filename}`;
+export const APK_OBJECT_KEY = `kaburio/${versionCode}/${artifact.sha256}/${artifact.filename}`;
+const noCache = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+
+function parseRange(header, size) {
+  if (header === null) return { offset: 0, length: size, partial: false };
+  const range = /^bytes=(\d*)-(\d*)$/i.exec(header);
+  if (!range || (!range[1] && !range[2])) return null;
+  const [, first, last] = range;
+  const offset = first ? Number(first) : Math.max(0, size - Number(last));
+  const end = !first || !last ? size - 1 : Math.min(Number(last), size - 1);
+  return offset <= end ? { offset, length: end - offset + 1, partial: true } : null;
+}
+
+function notice(request, status, now, resumeAt) {
+  const english = new URL(request.url).searchParams.get("lang") === "en";
+  const lang = english ? "en" : "ja";
+  const title = status === 429
+    ? (english ? "APK download limit reached" : "APKの配布上限に達しました")
+    : (english ? "APK download temporarily unavailable" : "現在APKをダウンロードできません");
+  const back = english ? "Back to KABURIO" : "KABURIOに戻る";
+  const path = english ? "/en/kaburio/" : "/kaburio/";
+  const headers = { ...noCache, "Content-Type": "text/html; charset=utf-8", "Content-Language": lang };
+  let message = english ? "Please try again later." : "しばらくしてから再度お試しください。";
+
+  if (resumeAt) {
+    const next = new Intl.DateTimeFormat(english ? "en-GB" : "ja-JP", {
+      timeZone: "Asia/Tokyo",
+      dateStyle: "long",
+      timeStyle: "short",
+      hourCycle: "h23",
+    }).format(resumeAt);
+    const time = `<time datetime="${resumeAt.toISOString()}">${next}</time>`;
+    message = english ? `Downloads resume on ${time} (JST).` : `${time}（日本時間）から再開します。`;
+    headers["Retry-After"] = String(Math.max(1, Math.ceil((resumeAt - now) / 1000)));
+  }
+
+  const body = `<!doctype html>
+<html lang="${lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>${title} | KABURIO</title>
+<style>
+body { margin: 0; background: #f7f8f6; color: #171917; font: 1rem/1.65 system-ui, sans-serif; }
+main { max-width: 36rem; margin: min(12vh, 5rem) auto; padding: 1.5rem; }
+h1 { font-size: clamp(1.5rem, 5vw, 2rem); } a { color: #185f39; }
+time { font-weight: 700; } a:focus-visible { outline: 2px solid #185f39; outline-offset: 4px; }
+</style>
+<main><p>KABURIO</p><h1>${title}</h1><p>${message}</p><a href="${path}">${back}</a></main>
+</html>`;
+  return new Response(request.method === "HEAD" ? null : body, { status, headers });
+}
+
+export async function handleDownload(request, env, now = new Date()) {
+  if (env.KABURIO_DOWNLOAD_ENABLED !== "1" || new URL(request.url).pathname !== APK_PATH) {
+    return new Response(null, { status: 404, headers: noCache });
+  }
+  const head = request.method === "HEAD";
+  if (!head && request.method !== "GET") {
+    return new Response(null, { status: 405, headers: { ...noCache, Allow: "GET, HEAD" } });
+  }
+
+  const { bytes, filename } = artifact;
+  const range = parseRange(head ? null : request.headers.get("Range"), bytes);
+  if (!range) {
+    return new Response(null, {
+      status: 416,
+      headers: { ...noCache, "Accept-Ranges": "bytes", "Content-Range": `bytes */${bytes}` },
+    });
+  }
+
+  try {
+    const reservation = await reserveDownload(env.KABURIO_QUOTA, now);
+    if (!reservation.allowed) return notice(request, 429, now, reservation.resumeAt);
+
+    const { offset, length, partial } = range;
+    const bucket = env.KABURIO_APKS;
+    const object = head
+      ? await bucket.head(APK_OBJECT_KEY)
+      : await bucket.get(APK_OBJECT_KEY, partial ? { range: { offset, length } } : undefined);
+    if (object?.size !== bytes) {
+      await object?.body?.cancel();
+      return notice(request, 503, now);
+    }
+
+    const headers = {
+      ...noCache,
+      "Accept-Ranges": "bytes",
+      "Content-Type": "application/vnd.android.package-archive",
+      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Content-Length": String(length),
+    };
+    if (partial) headers["Content-Range"] = `bytes ${offset}-${offset + length - 1}/${bytes}`;
+    return new Response(head ? null : object.body, { status: partial ? 206 : 200, headers });
+  } catch {
+    return notice(request, 503, now);
+  }
+}

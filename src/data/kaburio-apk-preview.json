@@ -1,0 +1,16 @@
+{
+  "versionCode": 8,
+  "versionName": "1.0.0",
+  "androidVersion": "8.0",
+  "abis": [
+    "arm64-v8a"
+  ],
+  "artifact": {
+    "filename": "KABURIO-1.0.0-vc8-arm64-v8a.apk",
+    "bytes": 116746813,
+    "sha256": "39609ab7d8e27d76bc7442b865bb16973db4b51e5ccf706852c9393e48e5038c",
+    "signerSha256": [
+      "9e10b7d2889cbed705d7801f9e180f10c834075376baf725e0eb224191bd3333"
+    ]
+  }
+}
