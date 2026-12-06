@@ -95,12 +95,6 @@ const changes = japanese ? [
         {preview && <section aria-labelledby="setup">
           <h2 id="setup">{japanese ? "インストールと更新" : "Install and update"}</h2>
           <ol class="steps">{steps.map((step) => <li>{step}</li>)}</ol>
-          <aside class="migration">
-            <strong>{japanese ? "Google Play版をご利用中の方へ" : "If you use the Google Play version"}</strong>
-            <p>{japanese
-              ? "そのままお使いの場合は、Google Playから更新してください。Web版への切り替えにはPlay版のアンインストールが必要で、アプリ内の下書きや設定が消えます。"
-              : "Keep updating through Google Play if you use that version. Switching to the web version requires uninstalling the Play version, which removes its in-app drafts and settings."}</p>
-          </aside>
         </section>}
         {preview && (
           <section aria-labelledby="release">
@@ -154,8 +148,6 @@ const changes = japanese ? [
   h2 { margin: 0 0 12px; font-size: clamp(1.2rem, 3vw, 1.55rem); }
   ol, ul { padding-inline-start: 1.35em; margin: 0; }
   li + li { margin-top: 7px; }
-  .migration { margin-top: 17px; padding: 14px 16px; background: var(--accent-soft); border-radius: 12px; }
-  .migration p { margin: 6px 0 0; }
   .integrity { margin-top: 16px; border: 1px solid var(--border); border-radius: 12px; padding: 0 14px; }
   summary { cursor: pointer; padding: 13px 0; font-weight: 700; }
   dl { margin: 0 0 16px; }
