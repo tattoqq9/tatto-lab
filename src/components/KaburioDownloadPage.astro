@@ -19,12 +19,14 @@ const privacyPath = japanese ? "/kaburio/privacy/" : "/kaburio/privacy/en/";
 const downloadPath = `${APK_PATH}?lang=${lang}`;
 const size = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(candidate.artifact.bytes / 1_000_000);
 const steps = japanese ? [
-  "APKをダウンロードし、Androidの「Files」などで開きます。",
-  "インストーラの表示を確認し、KABURIOをインストールします。端末によっては、APKを開いたアプリにインストールを許可するよう求められます。",
-  "同じWeb配布版を更新するときは、新しいAPKを開いて上書きします。",
+  "ダウンロードしたAPKを、Chromeのダウンロード一覧やFilesアプリから開きます。",
+  "Androidの確認が出たら「設定」を開き、APKを開いたアプリの「この提供元を許可」をオンにして戻ります。",
+  "KABURIOをインストールします。完了後は許可をオフに戻せます。",
+  "Web版を更新するときは、新しいAPKを開いて上書きします。",
 ] : [
-  "Download the APK and open it in Files or your Android file manager.",
-  "Review the installer prompt and install KABURIO. Your phone may ask you to allow app installs from the app you used to open the APK.",
+  "Open the downloaded APK from Chrome’s Downloads or your Files app.",
+  "If Android prompts you, open Settings, turn on Allow from this source for the app you used to open the APK, and go back.",
+  "Install KABURIO. You can turn the permission off after installation.",
   "To update an existing web installation, open the newer APK and install the update.",
 ];
 const changes = japanese ? [
@@ -68,9 +70,15 @@ const changes = japanese ? [
             {preview ? (
               <>
                 <p class="file-details">{candidate.versionName} <span aria-hidden="true">·</span> {japanese ? "バージョンコード" : "Version code"} {candidate.versionCode} <span aria-hidden="true">·</span> {size} MB</p>
-                <a class="download" href={downloadPath} data-local-apk>
+                <a class="download" href={downloadPath} aria-describedby="android-install-note" data-local-apk>
                   {japanese ? "APKをダウンロード" : "Download APK"}
                 </a>
+                <p class="install-note">
+                  <span id="android-install-note">{japanese
+                    ? "インストール時にAndroidの「この提供元を許可」が表示される場合があります。"
+                    : "Android may ask you to allow installs from this source."}</span>
+                  <a href="#setup">{japanese ? "インストール手順" : "Installation steps"}</a>
+                </p>
               </>
             ) : (
               <p class="availability">{japanese ? "Web配布は準備中です。" : "Web downloads are being prepared."}</p>
@@ -136,6 +144,8 @@ const changes = japanese ? [
   .file-details, .availability { color: var(--text-muted); font-size: .87rem; margin-top: 3px; }
   .download { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; max-width: 100%; padding: 10px 16px; margin-top: 12px; border-radius: 9px; background: var(--accent-hover); color: #fff; font-weight: 750; }
   .download:hover { background: #174f33; }
+  .install-note { color: var(--text-muted); font-size: .875rem; margin: 10px 0 0; max-width: 40ch; }
+  .install-note a { display: inline-block; color: var(--accent-hover); text-decoration: underline; text-underline-offset: 3px; }
   .example { margin: 0; min-width: 0; }
   .example img { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: var(--shadow-soft); }
   figcaption { color: var(--text-muted); text-align: center; font-size: .86rem; margin-top: 8px; }
