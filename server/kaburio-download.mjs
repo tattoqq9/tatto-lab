@@ -16,12 +16,13 @@ function parseRange(header, size) {
   return offset <= end ? { offset, length: end - offset + 1, partial: true } : null;
 }
 
-function notice(request, status, now, resumeAt) {
+function notice(request, status, now, { resumeAt, paused = false } = {}) {
   const english = new URL(request.url).searchParams.get("lang") === "en";
   const lang = english ? "en" : "ja";
-  const title = status === 429
+  let title = status === 429
     ? (english ? "APK download limit reached" : "APKの配布上限に達しました")
     : (english ? "APK download temporarily unavailable" : "現在APKをダウンロードできません");
+  if (paused) title = english ? "APK downloads are paused" : "APKの配布を一時停止しています";
   const back = english ? "Back to KABURIO" : "KABURIOに戻る";
   const path = english ? "/en/kaburio/" : "/kaburio/";
   const headers = { ...noCache, "Content-Type": "text/html; charset=utf-8", "Content-Language": lang };
@@ -54,7 +55,8 @@ time { font-weight: 700; } a:focus-visible { outline: 2px solid #185f39; outline
 }
 
 export async function handleDownload(request, env, now = new Date()) {
-  if (env.KABURIO_DOWNLOAD_ENABLED !== "1" || new URL(request.url).pathname !== APK_PATH) {
+  const publicDownload = env.KABURIO_DOWNLOAD_ENABLED === "public";
+  if ((!publicDownload && env.KABURIO_DOWNLOAD_ENABLED !== "1") || new URL(request.url).pathname !== APK_PATH) {
     return new Response(null, { status: 404, headers: noCache });
   }
   const head = request.method === "HEAD";
@@ -72,8 +74,11 @@ export async function handleDownload(request, env, now = new Date()) {
   }
 
   try {
-    const reservation = await reserveDownload(env.KABURIO_QUOTA, now);
-    if (!reservation.allowed) return notice(request, 429, now, reservation.resumeAt);
+    const reservation = await reserveDownload(env.KABURIO_QUOTA, now, publicDownload);
+    if (!reservation.allowed) {
+      if (reservation.paused) return notice(request, 503, now, { paused: true });
+      return notice(request, 429, now, { resumeAt: reservation.resumeAt });
+    }
 
     const { offset, length, partial } = range;
     const bucket = env.KABURIO_APKS;

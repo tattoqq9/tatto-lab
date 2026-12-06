@@ -1,11 +1,11 @@
 export const DAILY_REQUEST_LIMIT = 1_000;
 export const MONTHLY_REQUEST_LIMIT = 10_000;
 
-// A denied reservation does not update either counter. Both limits are checked
-// by the same SQLite write, including when requests arrive at different edges.
-const reserveSql = `
+// The same SQLite write checks availability and both limits before reserving a slot.
+function reservationSql(gate) {
+  return `
 INSERT INTO kaburio_download_quota (id, utc_day, daily_requests, monthly_requests)
-VALUES (1, ?, 1, 1)
+SELECT 1, ?, 1, 1 WHERE ${gate}
 ON CONFLICT(id) DO UPDATE SET
   utc_day = excluded.utc_day,
   daily_requests = CASE WHEN excluded.utc_day = utc_day THEN daily_requests + 1 ELSE 1 END,
@@ -18,15 +18,28 @@ WHERE excluded.utc_day >= utc_day
   AND (substr(excluded.utc_day, 1, 7) > substr(utc_day, 1, 7) OR monthly_requests < ?)
 RETURNING id
 `;
-const quotaSql = "SELECT utc_day, daily_requests, monthly_requests FROM kaburio_download_quota WHERE id = 1";
+}
 
-export async function reserveDownload(db, now) {
+const previewReservation = reservationSql("1");
+const publicReservation = reservationSql(
+  "EXISTS (SELECT 1 FROM kaburio_download_control WHERE id = 1 AND enabled = 1)",
+);
+const quotaSql = "SELECT utc_day, daily_requests, monthly_requests FROM kaburio_download_quota WHERE id = 1";
+const availabilitySql = "SELECT enabled FROM kaburio_download_control WHERE id = 1";
+
+export async function reserveDownload(db, now, publicDownload = false) {
   const utcDay = now.toISOString().slice(0, 10);
-  const [reservation, current] = await db.batch([
-    db.prepare(reserveSql).bind(utcDay, DAILY_REQUEST_LIMIT, MONTHLY_REQUEST_LIMIT),
+  const statements = [
+    db.prepare(publicDownload ? publicReservation : previewReservation)
+      .bind(utcDay, DAILY_REQUEST_LIMIT, MONTHLY_REQUEST_LIMIT),
     db.prepare(quotaSql),
-  ]);
+  ];
+  if (publicDownload) statements.push(db.prepare(availabilitySql));
+  const [reservation, current, availability] = await db.batch(statements);
   if (reservation.results.length === 1) return { allowed: true };
+  if (publicDownload && availability.results[0]?.enabled !== 1) {
+    return { allowed: false, paused: true };
+  }
 
   const [quota] = current.results;
   if (!quota || quota.utc_day > utcDay) {

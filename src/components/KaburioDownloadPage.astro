@@ -1,13 +1,14 @@
 ---
 import "../styles/global.css";
 import candidate from "../data/kaburio-apk-preview.json";
+import { downloadPageEnabled, previewDownloadPage, publicDownloadPage } from "../data/kaburio-download-mode";
 import { APK_PATH } from "../../server/kaburio-download.mjs";
 
 interface Props { lang: "ja" | "en"; }
 const { lang } = Astro.props;
 const japanese = lang === "ja";
-const preview = process.env.KABURIO_LOCAL_DOWNLOAD_PREVIEW === "1";
 const routes = { ja: "/kaburio/", en: "/en/kaburio/" };
+const absoluteRoute = (locale: "ja" | "en") => new URL(routes[locale], Astro.site);
 const title = japanese ? "KABURIO – 写真・動画の顔隠し" : "KABURIO – Cover faces in photos and videos";
 const description = japanese
   ? "写真・動画・撮影で、顔にスタンプを重ねて保存できるAndroidアプリ。"
@@ -44,7 +45,13 @@ const changes = japanese ? [
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
-    <meta name="robots" content="noindex, nofollow" />
+    {publicDownloadPage ? (
+      <>
+        <link rel="canonical" href={absoluteRoute(lang)} />
+        <link rel="alternate" hreflang="ja" href={absoluteRoute("ja")} />
+        <link rel="alternate" hreflang="en" href={absoluteRoute("en")} />
+      </>
+    ) : <meta name="robots" content="noindex, nofollow" />}
     <title>{title} | TATTO LAB</title>
     <link rel="icon" href="/kaburio-web-assets/icon.png" type="image/png" />
   </head>
@@ -65,12 +72,12 @@ const changes = japanese ? [
           <p class="lead">{japanese ? "見せたい一枚に、顔隠しスタンプ。" : "Keep the moment. Cover the faces."}</p>
           <p class="description">{description}</p>
           <div class="download-card" aria-label={japanese ? "ダウンロード情報" : "Download details"}>
-            {preview && <p class="preview-mark">{japanese ? "限定プレビュー" : "Private preview"}</p>}
+            {previewDownloadPage && <p class="preview-mark">{japanese ? "限定プレビュー" : "Private preview"}</p>}
             <p class="version">Android {candidate.androidVersion}+ <span aria-hidden="true">·</span> {candidate.abis[0]}</p>
-            {preview ? (
+            {downloadPageEnabled ? (
               <>
                 <p class="file-details">{candidate.versionName} <span aria-hidden="true">·</span> {japanese ? "バージョンコード" : "Version code"} {candidate.versionCode} <span aria-hidden="true">·</span> {size} MB</p>
-                <a class="download" href={downloadPath} aria-describedby="android-install-note" data-local-apk>
+                <a class="download" href={downloadPath} aria-describedby="android-install-note" data-local-apk={previewDownloadPage ? "" : undefined} data-apk-download>
                   {japanese ? "APKをダウンロード" : "Download APK"}
                 </a>
                 <p class="install-note">
@@ -92,11 +99,11 @@ const changes = japanese ? [
       </section>
 
       <div class="details">
-        {preview && <section aria-labelledby="setup">
+        {downloadPageEnabled && <section aria-labelledby="setup">
           <h2 id="setup">{japanese ? "インストールと更新" : "Install and update"}</h2>
           <ol class="steps">{steps.map((step) => <li>{step}</li>)}</ol>
         </section>}
-        {preview && (
+        {downloadPageEnabled && (
           <section aria-labelledby="release">
             <h2 id="release">{japanese ? "バージョン 8 の変更点" : "What changed in version 8"}</h2>
             <ul>{changes.map((item) => <li>{item}</li>)}</ul>
