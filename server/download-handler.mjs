@@ -1,6 +1,7 @@
 import { createDownloadSession, hasDownloadSession, readAuthenticatedChallengeToken, readDownloadCredentials } from "./download-access.mjs";
 import { DOWNLOAD_ACTION, readDownloadChallenge, TURNSTILE_ORIGIN, verifyDownloadChallenge } from "./download-challenge.mjs";
 import { isDownloadEnabled, reserveDownload } from "./download-quota.mjs";
+import { reserveClientRequest } from "./download-rate-limit.mjs";
 
 export const chromeDownloadNotice = {
   ja: "ChromeでAPKのダウンロード確認が表示される場合があります。",
@@ -37,13 +38,14 @@ function parseRange(header, size) {
   return offset <= end ? { offset, length: end - offset + 1, partial: true } : null;
 }
 
-function notice(request, status, now, { resumeAt, paused = false, siteKey } = {}) {
+function notice(request, status, now, { resumeAt, paused = false, siteKey, clientLimit } = {}) {
   const english = new URL(request.url).searchParams.get("lang") === "en";
   const lang = english ? "en" : "ja";
   let title = status === 429
     ? (english ? "APK download limit reached" : "APKの配布上限に達しました")
     : (english ? "APK download temporarily unavailable" : "現在APKをダウンロードできません");
   if (paused) title = english ? "APK downloads are paused" : "APKの配布を一時停止しています";
+  if (clientLimit) title = english ? "Too many requests from this connection" : "この接続からのリクエストが多すぎます";
   const back = english ? "Back to KABURIO" : "KABURIOに戻る";
   const path = english ? "/en/kaburio/" : "/kaburio/";
   const headers = { ...noCache, "Content-Type": "text/html; charset=utf-8", "Content-Language": lang };
@@ -81,7 +83,9 @@ ${error ? `<p role="alert">${error}</p>` : ""}
       hourCycle: "h23",
     }).format(resumeAt);
     const time = `<time datetime="${resumeAt.toISOString()}">${next}</time>`;
-    message = english ? `Downloads resume on ${time} (JST).` : `${time}（日本時間）から再開します。`;
+    message = clientLimit
+      ? (english ? `Please try again after ${time} (JST).` : `${time}（日本時間）以降にお試しください。`)
+      : (english ? `Downloads resume on ${time} (JST).` : `${time}（日本時間）から再開します。`);
     headers["Retry-After"] = String(Math.max(1, Math.ceil((resumeAt - now) / 1000)));
   }
 
@@ -107,9 +111,17 @@ form [role="alert"] { color: #8e2525; }
   return new Response(request.method === "HEAD" ? null : body, { status, headers });
 }
 
-async function requireDownloadPassword(request, url, env, now, signIn) {
+async function checkClientLimit(request, env, credentials, now, action) {
+  const reservation = await reserveClientRequest(env.KABURIO_QUOTA, request, credentials, now, action);
+  if (reservation.allowed) return null;
+  if (reservation.paused) return notice(request, 503, now, { paused: true });
+  if (reservation.unavailable) return notice(request, 503, now);
+  logDownload(action + "_client_limit_reached", 429);
+  return notice(request, 429, now, { resumeAt: reservation.resumeAt, clientLimit: true });
+}
+
+async function requireDownloadPassword(request, url, env, credentials, now, signIn) {
   if (!await isDownloadEnabled(env.KABURIO_QUOTA)) return notice(request, 503, now, { paused: true });
-  const credentials = readDownloadCredentials(env.KABURIO_DOWNLOAD_AUTH);
   const challenge = readDownloadChallenge(env);
   if (!credentials || !challenge) {
     logDownload("configuration_unavailable", 503);
@@ -118,6 +130,9 @@ async function requireDownloadPassword(request, url, env, now, signIn) {
   if (!signIn && await hasDownloadSession(request, credentials, now)) return null;
   const { siteKey } = challenge;
   if (!signIn) return notice(request, 200, now, { siteKey });
+  if (request.headers.get("Origin") !== url.origin) return notice(request, 401, now, { siteKey });
+  const clientLimit = await checkClientLimit(request, env, credentials, now, "signin");
+  if (clientLimit) return clientLimit;
   const token = await readAuthenticatedChallengeToken(request, url, credentials);
   const result = token ? await verifyDownloadChallenge(challenge, token, url.hostname) : "rejected";
   if (result === "unavailable") {
@@ -155,8 +170,9 @@ async function respondToDownload(request, env, now, artifact, apkPath, apkObject
   }
 
   try {
+    const credentials = publicDownload ? readDownloadCredentials(env.KABURIO_DOWNLOAD_AUTH) : null;
     if (publicDownload) {
-      const access = await requireDownloadPassword(request, url, env, now, signIn);
+      const access = await requireDownloadPassword(request, url, env, credentials, now, signIn);
       if (access) return access;
     }
 
@@ -167,6 +183,10 @@ async function respondToDownload(request, env, now, artifact, apkPath, apkObject
         status: 416,
         headers: { ...noCache, "Accept-Ranges": "bytes", "Content-Range": `bytes */${bytes}` },
       });
+    }
+    if (publicDownload) {
+      const clientLimit = await checkClientLimit(request, env, credentials, now, "download");
+      if (clientLimit) return clientLimit;
     }
     const reservation = await reserveDownload(env.KABURIO_QUOTA, now, publicDownload);
     if (!reservation.allowed) {

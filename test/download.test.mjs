@@ -63,11 +63,15 @@ function fixture(t) {
       get(key) { reads.push(key); return { size: 4, body: Uint8Array.of(80, 75, 3, 4) }; },
     },
   };
-  const request = (init, target = url, time = now) => handleDownload(new Request(target, init), env, time);
-  const login = (value = password, from = origin, challenge = token) => request({
-    method: "POST", headers: { Origin: from },
+  const request = (init, target = url, time = now, client = "192.0.2.1") => {
+    const headers = new Headers(init?.headers);
+    if (client) headers.set("CF-Connecting-IP", client);
+    return handleDownload(new Request(target, { ...init, headers }), env, time);
+  };
+  const login = (value = password, from = origin, challenge = token, options = {}) => request({
+    method: "POST", headers: { ...options.headers, Origin: from },
     body: new URLSearchParams({ password: value, "cf-turnstile-response": challenge }),
-  });
+  }, options.url, options.time, options.client);
   const enable = (value) => db.prepare("UPDATE kaburio_turnstile_download_control SET enabled=? WHERE id=1").run(value);
   return { db, reads, env, request, login, enable, challengeFetch, log };
 }
@@ -132,9 +136,9 @@ test("Siteverify failure, duplicate, wrong host/action and outage cannot issue a
     [503, () => new Response("not JSON")],
     [503, () => { throw new Error("provider timeout"); }],
   ];
-  for (const [status, fake] of cases) {
+  for (const [index, [status, fake]] of cases.entries()) {
     fx.challengeFetch.mock.mockImplementation(fake);
-    const response = await fx.login();
+    const response = await fx.login(password, origin, token, { client: "192.0.2." + (index + 2) });
     assert.equal(response.status, status);
     assert.equal(response.headers.get("Set-Cookie"), null);
   }
@@ -205,6 +209,77 @@ test("approved sessions can download and stop remains effective for them", async
   assert.equal((await fx.login()).status, 503);
   assert.equal(fx.challengeFetch.mock.callCount(), 1);
   assert.deepEqual(fx.reads, [apkObjectKey]);
+});
+
+test("changing the verification password and signing key retires existing credentials", async (t) => {
+  const fx = fixture(t);
+  fx.enable(1);
+  const cookie = await signIn(fx);
+  const newPassword = "replacement-local-fixture-password";
+  fx.env.KABURIO_DOWNLOAD_AUTH = createHash("sha256").update(newPassword).digest("hex") + ":" + "b".repeat(64);
+  const retired = await fx.request({ headers: { Cookie: cookie } });
+  assert.equal(retired.status, 200);
+  assert.equal(retired.headers.get("Content-Disposition"), null);
+  assert.equal((await fx.login()).status, 401);
+  assert.equal((await fx.login(newPassword)).status, 303);
+  assert.deepEqual(fx.reads, []);
+});
+
+test("login limits use the Cloudflare client network, reset, and run before Siteverify", async (t) => {
+  const fx = fixture(t);
+  fx.enable(1);
+  const network = "2001:db8:abcd:10:";
+  const attempts = await Promise.all(Array.from({ length: 6 }, (_, index) =>
+    fx.login("wrong", origin, token, {
+      client: network + ":" + (index + 1),
+      headers: { "X-Forwarded-For": "192.0.2." + (index + 2) },
+    })));
+  assert.equal(attempts.filter((response) => response.status === 401).length, 5);
+  assert.equal(attempts.filter((response) => response.status === 429).length, 1);
+  const blocked = await fx.login(password, origin, token, {
+    client: network + ":99", url: origin + apkPath + "?lang=en",
+  });
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get("Retry-After"), "300");
+  assert.match(await blocked.text(), /Too many requests from this connection/);
+  assert.equal((await fx.login(password, origin, token, { client: null })).status, 503);
+  assert.equal(fx.challengeFetch.mock.callCount(), 0);
+  const row = fx.db.prepare("SELECT client_tag, hits FROM kaburio_download_rate_windows").get();
+  assert.match(row.client_tag, /^[a-f0-9]{64}$/);
+  assert.equal(row.hits, 5);
+  assert.equal((await fx.login(password, origin, token, { client: "2001:db8:abcd:11::1" })).status, 303);
+  assert.equal((await fx.login(password, origin, token, {
+    client: network + ":99", time: new Date(now.getTime() + 300_000),
+  })).status, 303);
+  assert.equal(fx.db.prepare("SELECT count(*) AS count FROM kaburio_download_rate_windows").get().count, 1);
+  assert.deepEqual(fx.reads, []);
+});
+
+test("APK requests have a separate client limit and rejected requests consume no global quota", async (t) => {
+  const fx = fixture(t);
+  fx.enable(1);
+  const cookie = await signIn(fx);
+  for (let index = 0; index < 20; index++) {
+    const response = await fx.request(index === 0
+      ? { method: "HEAD", headers: { Cookie: cookie } }
+      : { headers: { Cookie: cookie, Range: "bytes=0-3" } });
+    assert.equal(response.status, index === 0 ? 200 : 206);
+    if (response.body) await response.body.cancel();
+  }
+  const blocked = await fx.request({ headers: { Cookie: cookie } });
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get("Retry-After"), "600");
+  assert.match(await blocked.text(), /この接続からのリクエストが多すぎます/);
+  assert.equal(fx.reads.length, 20);
+  const quota = fx.db.prepare("SELECT daily_requests, monthly_requests FROM kaburio_download_quota").get();
+  assert.equal(quota.daily_requests, 20);
+  assert.equal(quota.monthly_requests, 20);
+  const anotherConnection = await fx.request({ method: "HEAD", headers: { Cookie: cookie } }, url, now, "192.0.2.2");
+  assert.equal(anotherConnection.status, 200);
+  const nextWindow = await fx.request({ method: "HEAD", headers: { Cookie: cookie } }, url, new Date(now.getTime() + 600_000));
+  assert.equal(nextWindow.status, 200);
+  fx.enable(0);
+  assert.equal((await fx.request({ method: "HEAD", headers: { Cookie: cookie } })).status, 503);
 });
 
 test("daily and monthly limits reject an authenticated request and provide a restart time", async (t) => {
