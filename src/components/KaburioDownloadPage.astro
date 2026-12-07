@@ -81,6 +81,7 @@ const changes = japanese ? [
                   {japanese ? "APKをダウンロード" : "Download APK"}
                 </a>
                 <p class="install-note">
+                  {publicDownloadPage && <span>{japanese ? "ダウンロードにはパスワードが必要です。" : "A password is required to download."}</span>}
                   <span id="android-install-note">{japanese
                     ? "インストール時にAndroidの「この提供元を許可」が表示される場合があります。"
                     : "Android may ask you to allow installs from this source."}</span>

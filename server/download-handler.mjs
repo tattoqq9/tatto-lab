@@ -1,4 +1,5 @@
-import { reserveDownload } from "./download-quota.mjs";
+import { createDownloadSession, hasDownloadSession, matchesDownloadPassword, readDownloadCredentials } from "./download-access.mjs";
+import { isDownloadEnabled, reserveDownload } from "./download-quota.mjs";
 
 export function createKaburioDownload({ artifact, versionCode }) {
   const apkPath = `/kaburio/download/${artifact.filename}`;
@@ -15,27 +16,6 @@ export function createKaburioDownload({ artifact, versionCode }) {
 
 const noCache = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
-function deviceTestDigest(url, setting, now) {
-  if (url.origin !== "https://tatto-lab.pages.dev" || url.searchParams.get("device-test") !== "1") {
-    return null;
-  }
-  const match = /^(\d{13}):([0-9a-f]{64})$/.exec(setting ?? "");
-  return match && Number(match[1]) > now.getTime() ? match[2] : null;
-}
-
-async function verifyDeviceTest(request, expectedDigest) {
-  const match = /^Basic ([A-Za-z0-9+/=]{1,128})$/i.exec(request.headers.get("Authorization") ?? "");
-  if (!match) return false;
-
-  const bytes = new TextEncoder().encode(match[1]);
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  let difference = 0;
-  for (let index = 0; index < digest.length; index++) {
-    difference |= digest[index] ^ Number.parseInt(expectedDigest.slice(index * 2, index * 2 + 2), 16);
-  }
-  return difference === 0;
-}
-
 function parseRange(header, size) {
   if (header === null) return { offset: 0, length: size, partial: false };
   const range = /^bytes=(\d*)-(\d*)$/i.exec(header);
@@ -46,7 +26,7 @@ function parseRange(header, size) {
   return offset <= end ? { offset, length: end - offset + 1, partial: true } : null;
 }
 
-function notice(request, status, now, { resumeAt, paused = false } = {}) {
+function notice(request, status, now, { resumeAt, paused = false, passwordForm = false } = {}) {
   const english = new URL(request.url).searchParams.get("lang") === "en";
   const lang = english ? "en" : "ja";
   let title = status === 429
@@ -57,6 +37,23 @@ function notice(request, status, now, { resumeAt, paused = false } = {}) {
   const path = english ? "/en/kaburio/" : "/kaburio/";
   const headers = { ...noCache, "Content-Type": "text/html; charset=utf-8", "Content-Language": lang };
   let message = english ? "Please try again later." : "しばらくしてから再度お試しください。";
+
+  if (passwordForm) {
+    const passwordLabel = english ? "Download password" : "ダウンロード用パスワード";
+    const downloadLabel = english ? "Download APK" : "APKをダウンロード";
+    title = passwordLabel;
+    const error = status === 401
+      ? (english ? "The password is incorrect." : "パスワードが正しくありません。")
+      : "";
+    headers["Referrer-Policy"] = "no-referrer";
+    headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+    message = `<form method="post" aria-label="${passwordLabel}">
+<label for="password">${passwordLabel}</label>
+<input id="password" name="password" type="password" required maxlength="128" autocomplete="current-password">
+${error ? `<p role="alert">${error}</p>` : ""}
+<button type="submit">${downloadLabel}</button>
+</form>`;
+  }
 
   if (resumeAt) {
     const next = new Intl.DateTimeFormat(english ? "en-GB" : "ja-JP", {
@@ -78,10 +75,32 @@ body { margin: 0; background: #f7f8f6; color: #171917; font: 1rem/1.65 system-ui
 main { max-width: 36rem; margin: min(12vh, 5rem) auto; padding: 1.5rem; }
 h1 { font-size: clamp(1.5rem, 5vw, 2rem); } a { color: #185f39; }
 time { font-weight: 700; } a:focus-visible { outline: 2px solid #185f39; outline-offset: 4px; }
+form { display: grid; gap: .65rem; max-width: 24rem; margin: 1.4rem 0; }
+input, button { font: inherit; padding: .65rem .8rem; border-radius: .45rem; }
+input { min-width: 0; border: 1px solid #65756d; }
+button { border: 0; color: #fff; background: #185f39; cursor: pointer; }
+form p { margin: 0; color: #8e2525; }
 </style>
-<main><p>KABURIO</p><h1>${title}</h1><p>${message}</p><a href="${path}">${back}</a></main>
+<main><p>KABURIO</p><h1>${title}</h1>${passwordForm ? message : `<p>${message}</p>`}<a href="${path}">${back}</a></main>
 </html>`;
   return new Response(request.method === "HEAD" ? null : body, { status, headers });
+}
+
+async function requireDownloadPassword(request, url, env, now, signIn) {
+  const credentials = readDownloadCredentials(env.KABURIO_DOWNLOAD_AUTH);
+  if (!signIn && credentials && await hasDownloadSession(request, credentials, now)) return null;
+  if (!await isDownloadEnabled(env.KABURIO_QUOTA)) return notice(request, 503, now, { paused: true });
+  if (!credentials) return notice(request, 503, now);
+  if (!signIn) return notice(request, 200, now, { passwordForm: true });
+  if (!await matchesDownloadPassword(request, url, credentials)) {
+    return notice(request, 401, now, { passwordForm: true });
+  }
+
+  const location = url.pathname + (url.searchParams.get("lang") === "en" ? "?lang=en" : "?lang=ja");
+  return new Response(null, {
+    status: 303,
+    headers: { ...noCache, Location: location, "Set-Cookie": await createDownloadSession(credentials, now) },
+  });
 }
 
 async function respondToDownload(request, env, now, artifact, apkPath, apkObjectKey) {
@@ -91,29 +110,27 @@ async function respondToDownload(request, env, now, artifact, apkPath, apkObject
     return new Response(null, { status: 404, headers: noCache });
   }
   const head = request.method === "HEAD";
-  if (!head && request.method !== "GET") {
-    return new Response(null, { status: 405, headers: { ...noCache, Allow: "GET, HEAD" } });
-  }
-
-  const { bytes, filename } = artifact;
-  const range = parseRange(head ? null : request.headers.get("Range"), bytes);
-  if (!range) {
-    return new Response(null, {
-      status: 416,
-      headers: { ...noCache, "Accept-Ranges": "bytes", "Content-Range": `bytes */${bytes}` },
-    });
+  const signIn = publicDownload && request.method === "POST";
+  if (!head && request.method !== "GET" && !signIn) {
+    const allow = publicDownload ? "GET, HEAD, POST" : "GET, HEAD";
+    return new Response(null, { status: 405, headers: { ...noCache, Allow: allow } });
   }
 
   try {
-    // A short-lived credential permits a device test while the public switch stays off.
-    const testDigest = publicDownload ? deviceTestDigest(url, env.KABURIO_DEVICE_TEST, now) : null;
-    if (testDigest && !await verifyDeviceTest(request, testDigest)) {
+    if (publicDownload) {
+      const access = await requireDownloadPassword(request, url, env, now, signIn);
+      if (access) return access;
+    }
+
+    const { bytes, filename } = artifact;
+    const range = parseRange(head ? null : request.headers.get("Range"), bytes);
+    if (!range) {
       return new Response(null, {
-        status: 401,
-        headers: { ...noCache, "WWW-Authenticate": 'Basic realm="KABURIO device test", charset="UTF-8"' },
+        status: 416,
+        headers: { ...noCache, "Accept-Ranges": "bytes", "Content-Range": `bytes */${bytes}` },
       });
     }
-    const reservation = await reserveDownload(env.KABURIO_QUOTA, now, publicDownload && !testDigest);
+    const reservation = await reserveDownload(env.KABURIO_QUOTA, now, publicDownload);
     if (!reservation.allowed) {
       if (reservation.paused) return notice(request, 503, now, { paused: true });
       return notice(request, 429, now, { resumeAt: reservation.resumeAt });
