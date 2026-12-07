@@ -45,7 +45,8 @@ function notice(request, status, now, { resumeAt, paused = false, passwordForm =
     const error = status === 401
       ? (english ? "The password is incorrect." : "パスワードが正しくありません。")
       : "";
-    headers["Referrer-Policy"] = "no-referrer";
+    // Chrome needs the same-origin Origin header on the password form POST.
+    headers["Referrer-Policy"] = "same-origin";
     headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
     message = `<form method="post" aria-label="${passwordLabel}">
 <label for="password">${passwordLabel}</label>
