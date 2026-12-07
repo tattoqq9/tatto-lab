@@ -22,10 +22,10 @@ RETURNING id
 
 const previewReservation = reservationSql("1");
 const publicReservation = reservationSql(
-  "EXISTS (SELECT 1 FROM kaburio_password_download_control WHERE id = 1 AND enabled = 1)",
+  "EXISTS (SELECT 1 FROM kaburio_turnstile_download_control WHERE id = 1 AND enabled = 1)",
 );
 const quotaSql = "SELECT utc_day, daily_requests, monthly_requests FROM kaburio_download_quota WHERE id = 1";
-const availabilitySql = "SELECT enabled FROM kaburio_password_download_control WHERE id = 1";
+const availabilitySql = "SELECT enabled FROM kaburio_turnstile_download_control WHERE id = 1";
 
 export async function isDownloadEnabled(db) {
   const [availability] = await db.batch([db.prepare(availabilitySql)]);

@@ -1,4 +1,5 @@
-import { createDownloadSession, hasDownloadSession, matchesDownloadPassword, readDownloadCredentials } from "./download-access.mjs";
+import { createDownloadSession, hasDownloadSession, readAuthenticatedChallengeToken, readDownloadCredentials } from "./download-access.mjs";
+import { DOWNLOAD_ACTION, readDownloadChallenge, TURNSTILE_ORIGIN, verifyDownloadChallenge } from "./download-challenge.mjs";
 import { isDownloadEnabled, reserveDownload } from "./download-quota.mjs";
 
 export const chromeDownloadNotice = {
@@ -20,6 +21,11 @@ export function createKaburioDownload({ artifact, versionCode }) {
 }
 
 const noCache = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+export const downloadOrigin = "https://tatto-lab.pages.dev";
+
+function logDownload(event, status) {
+  console.log(JSON.stringify({ service: "kaburio-download", event, status }));
+}
 
 function parseRange(header, size) {
   if (header === null) return { offset: 0, length: size, partial: false };
@@ -31,7 +37,7 @@ function parseRange(header, size) {
   return offset <= end ? { offset, length: end - offset + 1, partial: true } : null;
 }
 
-function notice(request, status, now, { resumeAt, paused = false, passwordForm = false } = {}) {
+function notice(request, status, now, { resumeAt, paused = false, siteKey } = {}) {
   const english = new URL(request.url).searchParams.get("lang") === "en";
   const lang = english ? "en" : "ja";
   let title = status === 429
@@ -43,20 +49,24 @@ function notice(request, status, now, { resumeAt, paused = false, passwordForm =
   const headers = { ...noCache, "Content-Type": "text/html; charset=utf-8", "Content-Language": lang };
   let message = english ? "Please try again later." : "しばらくしてから再度お試しください。";
 
-  if (passwordForm) {
+  if (siteKey) {
     const passwordLabel = english ? "Download password" : "ダウンロード用パスワード";
     const downloadLabel = english ? "Download APK" : "APKをダウンロード";
     title = passwordLabel;
     const error = status === 401
-      ? (english ? "The password is incorrect." : "パスワードが正しくありません。")
+      ? (english ? "Check the password and complete the security check again." : "パスワードを確認し、セキュリティ確認をやり直してください。")
       : "";
+    const securityLabel = english ? "We use Cloudflare Turnstile to prevent automated downloads." : "自動ダウンロード対策に Cloudflare Turnstile を使用します。";
     // Chrome needs the same-origin Origin header on the password form POST.
     headers["Referrer-Policy"] = "same-origin";
-    headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+    headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; "
+      + "script-src " + TURNSTILE_ORIGIN + "; frame-src " + TURNSTILE_ORIGIN;
     message = `<form method="post" aria-label="${passwordLabel}">
 <label for="password">${passwordLabel}</label>
 <input id="password" name="password" type="password" required maxlength="128" autocomplete="current-password">
 ${error ? `<p role="alert">${error}</p>` : ""}
+<p class="download-note">${securityLabel}</p>
+<div class="cf-turnstile" data-sitekey="${siteKey}" data-action="${DOWNLOAD_ACTION}" data-language="${lang}" data-size="compact"></div>
 <button type="submit" aria-describedby="chrome-download-note">${downloadLabel}</button>
 <p id="chrome-download-note" class="download-note">${chromeDownloadNotice[lang]}</p>
 <a href="${path}#setup">${english ? "Installation steps" : "インストール手順"}</a>
@@ -78,6 +88,7 @@ ${error ? `<p role="alert">${error}</p>` : ""}
   const body = `<!doctype html>
 <html lang="${lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>${title} | KABURIO</title>
+${siteKey ? `<script src="${TURNSTILE_ORIGIN}/turnstile/v0/api.js" async defer></script>` : ""}
 <style>
 body { margin: 0; background: #f7f8f6; color: #171917; font: 1rem/1.65 system-ui, sans-serif; }
 main { max-width: 36rem; margin: min(12vh, 5rem) auto; padding: 1.5rem; }
@@ -91,25 +102,39 @@ form p { margin: 0; }
 form [role="alert"] { color: #8e2525; }
 .download-note { color: #45544c; font-size: .9rem; }
 </style>
-<main><p>KABURIO</p><h1>${title}</h1>${passwordForm ? message : `<p>${message}</p>`}<a href="${path}">${back}</a></main>
+<main><p>KABURIO</p><h1>${title}</h1>${siteKey ? message : `<p>${message}</p>`}<a href="${path}">${back}</a></main>
 </html>`;
   return new Response(request.method === "HEAD" ? null : body, { status, headers });
 }
 
 async function requireDownloadPassword(request, url, env, now, signIn) {
-  const credentials = readDownloadCredentials(env.KABURIO_DOWNLOAD_AUTH);
-  if (!signIn && credentials && await hasDownloadSession(request, credentials, now)) return null;
   if (!await isDownloadEnabled(env.KABURIO_QUOTA)) return notice(request, 503, now, { paused: true });
-  if (!credentials) return notice(request, 503, now);
-  if (!signIn) return notice(request, 200, now, { passwordForm: true });
-  if (!await matchesDownloadPassword(request, url, credentials)) {
-    return notice(request, 401, now, { passwordForm: true });
+  const credentials = readDownloadCredentials(env.KABURIO_DOWNLOAD_AUTH);
+  const challenge = readDownloadChallenge(env);
+  if (!credentials || !challenge) {
+    logDownload("configuration_unavailable", 503);
+    return notice(request, 503, now);
+  }
+  if (!signIn && await hasDownloadSession(request, credentials, now)) return null;
+  const { siteKey } = challenge;
+  if (!signIn) return notice(request, 200, now, { siteKey });
+  const token = await readAuthenticatedChallengeToken(request, url, credentials);
+  const result = token ? await verifyDownloadChallenge(challenge, token, url.hostname) : "rejected";
+  if (result === "unavailable") {
+    logDownload("challenge_unavailable", 503);
+    return notice(request, 503, now);
+  }
+  if (result === "rejected") {
+    logDownload("auth_rejected", 401);
+    return notice(request, 401, now, { siteKey });
   }
 
   const location = url.pathname + (url.searchParams.get("lang") === "en" ? "?lang=en" : "?lang=ja");
+  const session = await createDownloadSession(credentials, now);
+  logDownload("auth_accepted", 303);
   return new Response(null, {
     status: 303,
-    headers: { ...noCache, Location: location, "Set-Cookie": await createDownloadSession(credentials, now) },
+    headers: { ...noCache, Location: location, "Set-Cookie": session },
   });
 }
 
@@ -117,6 +142,9 @@ async function respondToDownload(request, env, now, artifact, apkPath, apkObject
   const publicDownload = env.KABURIO_DOWNLOAD_ENABLED === "public";
   const url = new URL(request.url);
   if ((!publicDownload && env.KABURIO_DOWNLOAD_ENABLED !== "1") || url.pathname !== apkPath) {
+    return new Response(null, { status: 404, headers: noCache });
+  }
+  if (publicDownload && url.origin !== downloadOrigin) {
     return new Response(null, { status: 404, headers: noCache });
   }
   const head = request.method === "HEAD";
@@ -143,6 +171,7 @@ async function respondToDownload(request, env, now, artifact, apkPath, apkObject
     const reservation = await reserveDownload(env.KABURIO_QUOTA, now, publicDownload);
     if (!reservation.allowed) {
       if (reservation.paused) return notice(request, 503, now, { paused: true });
+      logDownload("quota_limit_reached", 429);
       return notice(request, 429, now, { resumeAt: reservation.resumeAt });
     }
 
@@ -153,6 +182,7 @@ async function respondToDownload(request, env, now, artifact, apkPath, apkObject
       : await bucket.get(apkObjectKey, partial ? { range: { offset, length } } : undefined);
     if (object?.size !== bytes) {
       await object?.body?.cancel();
+      logDownload("apk_unavailable", 503);
       return notice(request, 503, now);
     }
 
@@ -166,6 +196,7 @@ async function respondToDownload(request, env, now, artifact, apkPath, apkObject
     if (partial) headers["Content-Range"] = `bytes ${offset}-${offset + length - 1}/${bytes}`;
     return new Response(head ? null : object.body, { status: partial ? 206 : 200, headers });
   } catch {
+    logDownload("download_error", 503);
     return notice(request, 503, now);
   }
 }
