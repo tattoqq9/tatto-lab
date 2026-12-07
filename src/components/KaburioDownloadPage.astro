@@ -2,7 +2,7 @@
 import "../styles/global.css";
 import candidate from "../data/kaburio-apk-preview.json";
 import { downloadPageEnabled, previewDownloadPage, publicDownloadPage } from "../data/kaburio-download-mode";
-import { APK_PATH } from "../../server/kaburio-download.mjs";
+import { APK_PATH, chromeDownloadNotice } from "../../server/kaburio-download.mjs";
 
 interface Props { lang: "ja" | "en"; }
 const { lang } = Astro.props;
@@ -20,15 +20,26 @@ const privacyPath = japanese ? "/kaburio/privacy/" : "/kaburio/privacy/en/";
 const downloadPath = `${APK_PATH}?lang=${lang}`;
 const size = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(candidate.artifact.bytes / 1_000_000);
 const steps = japanese ? [
-  "ダウンロードしたAPKを、Chromeのダウンロード一覧やFilesアプリから開きます。",
-  "Androidの確認が出たら「設定」を開き、APKを開いたアプリの「この提供元を許可」をオンにして戻ります。",
-  "KABURIOをインストールします。完了後は許可をオフに戻せます。",
-  "Web版を更新するときは、新しいAPKを開いて上書きします。",
+  "ダウンロードが完了したら、Chromeの「ダウンロード」やFiles by GoogleからAPKを開きます。",
+  "Androidから許可を求められたら「設定」を開きます。APKを開いたアプリ（ChromeやFiles by Googleなど）の「この提供元のアプリを許可」をオンにして戻ります。",
+  "「インストール」を押し、完了したら「開く」を押します。すでにWeb版が入っている場合は、新しいAPKを開いて「更新」を選びます。",
+  "インストール後は、Androidの「設定」→「アプリ」→「特別なアプリアクセス」→「不明なアプリのインストール」から、先ほどの許可をオフに戻せます。",
 ] : [
-  "Open the downloaded APK from Chrome’s Downloads or your Files app.",
-  "If Android prompts you, open Settings, turn on Allow from this source for the app you used to open the APK, and go back.",
-  "Install KABURIO. You can turn the permission off after installation.",
-  "To update an existing web installation, open the newer APK and install the update.",
+  "When the download finishes, open the APK from Chrome’s Downloads or Files by Google.",
+  "If Android asks for permission, open Settings. Turn on Allow from this source for the app that opened the APK, such as Chrome or Files by Google, then go back.",
+  "Tap Install, then tap Open. To update an existing web installation, open the new APK and choose Update.",
+  "After installing, you can turn off the permission in Android Settings → Apps → Special app access → Install unknown apps. Select the app you granted permission to.",
+];
+const installHelp = japanese ? [
+  `Android ${candidate.androidVersion} 以降の64ビットARM端末（${candidate.abis[0]}）が対象です。空き容量も確認してください。`,
+  `ファイルが開かないときは、公式サイトからのダウンロードが完了しているか、ファイル名が ${candidate.artifact.filename} かを確認してください。`,
+  "ChromeやAndroidがファイルを危険と判定してブロックした場合は、操作を中止してください。管理端末でインストールの許可を変更できない場合は、端末の管理者に確認してください。",
+  "更新できない場合は、アンインストールする前に下書きや設定を確認してください。アンインストールするとアプリ内のデータが消える場合があります。",
+] : [
+  `You need Android ${candidate.androidVersion} or later and a 64-bit ARM device (${candidate.abis[0]}). Check that you have enough free storage.`,
+  `If the file won’t open, check that the download from this official site finished and that the file is named ${candidate.artifact.filename}.`,
+  "If Chrome or Android identifies the file as dangerous and blocks it, stop. If you can’t change install permissions on a managed device, check with your device administrator.",
+  "If the update fails, check your drafts and settings before uninstalling. Uninstalling may erase data stored in the app.",
 ];
 const changes = japanese ? [
   "頭の傾きに対応するモードでは、顔に合わせる3Dスタンプが傾きにも追従します。",
@@ -77,14 +88,17 @@ const changes = japanese ? [
             {downloadPageEnabled ? (
               <>
                 <p class="file-details">{candidate.versionName} <span aria-hidden="true">·</span> {japanese ? "バージョンコード" : "Version code"} {candidate.versionCode} <span aria-hidden="true">·</span> {size} MB</p>
-                <a class="download" href={downloadPath} aria-describedby="android-install-note" data-local-apk={previewDownloadPage ? "" : undefined} data-apk-download>
+                <a class="download" href={downloadPath} aria-describedby="chrome-download-note android-install-note" data-local-apk={previewDownloadPage ? "" : undefined} data-apk-download>
                   {japanese ? "APKをダウンロード" : "Download APK"}
                 </a>
+                <p id="chrome-download-note" class="install-note">{chromeDownloadNotice[lang]}</p>
                 <p class="install-note">
-                  {publicDownloadPage && <span>{japanese ? "ダウンロードにはパスワードが必要です。" : "A password is required to download."}</span>}
                   <span id="android-install-note">{japanese
-                    ? "インストール時にAndroidの「この提供元を許可」が表示される場合があります。"
-                    : "Android may ask you to allow installs from this source."}</span>
+                    ? "インストール時にAndroidが提供元の許可を求める場合があります。"
+                    : "Android may ask you to allow installs from the app that opens the APK."}</span>
+                </p>
+                <p class="install-note">
+                  {publicDownloadPage && <span>{japanese ? "ダウンロードにはパスワードが必要です。" : "A password is required to download."} </span>}
                   <a href="#setup">{japanese ? "インストール手順" : "Installation steps"}</a>
                 </p>
               </>
@@ -103,6 +117,8 @@ const changes = japanese ? [
         {downloadPageEnabled && <section aria-labelledby="setup">
           <h2 id="setup">{japanese ? "インストールと更新" : "Install and update"}</h2>
           <ol class="steps">{steps.map((step) => <li>{step}</li>)}</ol>
+          <h3>{japanese ? "インストールや更新ができないとき" : "If installation or an update fails"}</h3>
+          <ul>{installHelp.map((item) => <li>{item}</li>)}</ul>
         </section>}
         {downloadPageEnabled && (
           <section aria-labelledby="release">
@@ -154,7 +170,9 @@ const changes = japanese ? [
   .details { max-width: 760px; margin-top: clamp(36px, 6vw, 76px); }
   .details section { border-top: 1px solid var(--border-strong); padding: 23px 0 27px; }
   h2 { margin: 0 0 12px; font-size: clamp(1.2rem, 3vw, 1.55rem); }
+  h3 { margin: 24px 0 9px; font-size: 1.04rem; }
   ol, ul { padding-inline-start: 1.35em; margin: 0; }
+  li { overflow-wrap: anywhere; }
   li + li { margin-top: 7px; }
   .integrity { margin-top: 16px; border: 1px solid var(--border); border-radius: 12px; padding: 0 14px; }
   summary { cursor: pointer; padding: 13px 0; font-weight: 700; }

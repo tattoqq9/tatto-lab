@@ -1,6 +1,11 @@
 import { createDownloadSession, hasDownloadSession, matchesDownloadPassword, readDownloadCredentials } from "./download-access.mjs";
 import { isDownloadEnabled, reserveDownload } from "./download-quota.mjs";
 
+export const chromeDownloadNotice = {
+  ja: "ChromeでAPKのダウンロード確認が表示される場合があります。",
+  en: "Chrome may ask you to confirm the APK download.",
+};
+
 export function createKaburioDownload({ artifact, versionCode }) {
   const apkPath = `/kaburio/download/${artifact.filename}`;
   const apkObjectKey = `kaburio/${versionCode}/${artifact.sha256}/${artifact.filename}`;
@@ -52,7 +57,9 @@ function notice(request, status, now, { resumeAt, paused = false, passwordForm =
 <label for="password">${passwordLabel}</label>
 <input id="password" name="password" type="password" required maxlength="128" autocomplete="current-password">
 ${error ? `<p role="alert">${error}</p>` : ""}
-<button type="submit">${downloadLabel}</button>
+<button type="submit" aria-describedby="chrome-download-note">${downloadLabel}</button>
+<p id="chrome-download-note" class="download-note">${chromeDownloadNotice[lang]}</p>
+<a href="${path}#setup">${english ? "Installation steps" : "インストール手順"}</a>
 </form>`;
   }
 
@@ -80,7 +87,9 @@ form { display: grid; gap: .65rem; max-width: 24rem; margin: 1.4rem 0; }
 input, button { font: inherit; padding: .65rem .8rem; border-radius: .45rem; }
 input { min-width: 0; border: 1px solid #65756d; }
 button { border: 0; color: #fff; background: #185f39; cursor: pointer; }
-form p { margin: 0; color: #8e2525; }
+form p { margin: 0; }
+form [role="alert"] { color: #8e2525; }
+.download-note { color: #45544c; font-size: .9rem; }
 </style>
 <main><p>KABURIO</p><h1>${title}</h1>${passwordForm ? message : `<p>${message}</p>`}<a href="${path}">${back}</a></main>
 </html>`;
