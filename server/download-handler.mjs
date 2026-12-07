@@ -15,6 +15,27 @@ export function createKaburioDownload({ artifact, versionCode }) {
 
 const noCache = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
+function deviceTestDigest(url, setting, now) {
+  if (url.origin !== "https://tatto-lab.pages.dev" || url.searchParams.get("device-test") !== "1") {
+    return null;
+  }
+  const match = /^(\d{13}):([0-9a-f]{64})$/.exec(setting ?? "");
+  return match && Number(match[1]) > now.getTime() ? match[2] : null;
+}
+
+async function verifyDeviceTest(request, expectedDigest) {
+  const match = /^Basic ([A-Za-z0-9+/=]{1,128})$/i.exec(request.headers.get("Authorization") ?? "");
+  if (!match) return false;
+
+  const bytes = new TextEncoder().encode(match[1]);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  let difference = 0;
+  for (let index = 0; index < digest.length; index++) {
+    difference |= digest[index] ^ Number.parseInt(expectedDigest.slice(index * 2, index * 2 + 2), 16);
+  }
+  return difference === 0;
+}
+
 function parseRange(header, size) {
   if (header === null) return { offset: 0, length: size, partial: false };
   const range = /^bytes=(\d*)-(\d*)$/i.exec(header);
@@ -65,7 +86,8 @@ time { font-weight: 700; } a:focus-visible { outline: 2px solid #185f39; outline
 
 async function respondToDownload(request, env, now, artifact, apkPath, apkObjectKey) {
   const publicDownload = env.KABURIO_DOWNLOAD_ENABLED === "public";
-  if ((!publicDownload && env.KABURIO_DOWNLOAD_ENABLED !== "1") || new URL(request.url).pathname !== apkPath) {
+  const url = new URL(request.url);
+  if ((!publicDownload && env.KABURIO_DOWNLOAD_ENABLED !== "1") || url.pathname !== apkPath) {
     return new Response(null, { status: 404, headers: noCache });
   }
   const head = request.method === "HEAD";
@@ -83,7 +105,15 @@ async function respondToDownload(request, env, now, artifact, apkPath, apkObject
   }
 
   try {
-    const reservation = await reserveDownload(env.KABURIO_QUOTA, now, publicDownload);
+    // A short-lived credential permits a device test while the public switch stays off.
+    const testDigest = publicDownload ? deviceTestDigest(url, env.KABURIO_DEVICE_TEST, now) : null;
+    if (testDigest && !await verifyDeviceTest(request, testDigest)) {
+      return new Response(null, {
+        status: 401,
+        headers: { ...noCache, "WWW-Authenticate": 'Basic realm="KABURIO device test", charset="UTF-8"' },
+      });
+    }
+    const reservation = await reserveDownload(env.KABURIO_QUOTA, now, publicDownload && !testDigest);
     if (!reservation.allowed) {
       if (reservation.paused) return notice(request, 503, now, { paused: true });
       return notice(request, 429, now, { resumeAt: reservation.resumeAt });
